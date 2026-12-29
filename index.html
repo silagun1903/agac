@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Elle Büyüyen Ağaç</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #150f26; }
+  body { font: 15px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #f3e9ff; }
+  #sahne { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  /* Kamera görüntüsünü tuvale çiziyoruz ki kaydedilen videoda da çıksın */
+  #video { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+
+  #panel {
+    position: fixed; left: 16px; right: 16px; bottom: calc(14px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+  }
+  #panel > * { pointer-events: auto; }
+  .sira { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  #durum { max-width: 100%; text-align: center; font-size: 13px; color: #e6daf8; background: #150f26e6; padding: 4px 12px; border-radius: 8px; }
+  #durum:empty { display: none; }
+  button, input[type=text] {
+    font: inherit; min-height: 44px; padding: 0 14px; border-radius: 8px;
+    color: #f3e9ff; background: #2a1d47; border: 1px solid #7d62ad;
+  }
+  button { cursor: pointer; }
+  button:hover { background: #3a2961; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #ffd97a; outline-offset: 2px; }
+  button[aria-pressed=true] { background: #ff5fa8; border-color: #ff5fa8; color: #22102f; }
+  #ac { background: #ffd97a; border-color: #ffd97a; color: #22163b; }
+  #ac:disabled { opacity: .6; cursor: default; }
+  #menu {
+    width: min(440px, 100%); max-height: 62vh; overflow-y: auto; padding: 14px;
+    background: #1b1331f5; border: 1px solid #7d62ad; border-radius: 12px;
+  }
+  #menu .izgara { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #menu button { font-size: 13px; padding: 0 8px; }
+  #menu label { display: block; margin: 14px 0 6px; font-size: 13px; }
+  #menu .link { display: flex; gap: 8px; }
+  #menu input { flex: 1; min-width: 0; font-size: 16px; }
+  #menu dl { margin-top: 14px; font-size: 13px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+  #menu dt { color: #ffd97a; } #menu dd { margin: 0; }
+  [hidden] { display: none !important; }
+  body.gizli #panel { display: none; }
+</style>
+</head>
+<body>
+<canvas id="sahne" aria-label="Karakterlerden oluşan yılbaşı ağacı"></canvas>
+<video id="video" playsinline muted></video>
+<div id="panel">
+  <div id="menu" hidden>
+    <div class="izgara">
+      <button id="renk">Rengi değiştir</button>
+      <button id="muzik">Müzik seç</button>
+      <button id="ufle">Üflemeyi aç</button>
+      <button id="kayit">Video kaydet</button>
+      <button id="dene">Geri sayımı dene</button>
+      <button id="sil">Çizimi sil</button>
+    </div>
+    <label for="isim">Birine özel link hazırla</label>
+    <div class="link"><input id="isim" type="text" maxlength="20" placeholder="İsim" autocomplete="off"><button id="kopyala">Linki kopyala</button></div>
+    <dl>
+      <dt>Eli kaldır</dt><dd>Ağaç büyür</dd>
+      <dt>Sağa, sola</dt><dd>Ağaç döner</dd>
+      <dt>Çimdik</dt><dd>Işıklar patlar, hediyenin üstündeyse açılır</dd>
+      <dt>Yumruk</dt><dd>Ağaç dağılır</dd>
+      <dt>İşaret parmağı</dt><dd>Havaya çizersin</dd>
+      <dt>İki elle kalp</dt><dd>Ağaç pembeleşir</dd>
+    </dl>
+  </div>
+  <p id="durum" role="status">Parmağını ya da fareni yukarı kaldır, ağaç büyüsün.</p>
+  <div class="sira">
+    <button id="ac">Kamerayı aç</button>
+    <button id="menuAc" aria-expanded="false" aria-controls="menu">Menü</button>
+  </div>
+</div>
+<input id="dosya" type="file" accept="audio/*" hidden>
+
+<script type="module">
+/* ============ 1. AYARLAR: en kolay değiştirebileceğin yer ============ */
+const HEDIYELER = [             // Paketlerden çıkan mesajlar (4 tane)
+  "Bu yıl senin yılın!", "Bir dilek tut", "Bol kahkaha", "Kocaman sarıldım",
+];
+const KAT_SAYISI = 5;           // Ağacın dal katları
+const ISIK_TURU = 5;            // Işıklar ağacı kaç kez dolansın
+const KAR_SAYISI = 170;
+const ISIKLAR = ["#ff5fa8", "#ffd35c", "#5fe0ff", "#b388ff", "#7dffb0"];
+const TEMALAR = [               // agac: koyudan açığa renkler
+  { agac: ["#2b1846", "#6b3fa0", "#c77dde", "#ffd9f2"], sus: "#ff4d7e", zemin: "#8f7cc4" },
+  { agac: ["#0d2a45", "#24709c", "#6cc6e8", "#e9fbff"], sus: "#ff6f91", zemin: "#7fa3cf" },
+  { agac: ["#0b2e24", "#1f7a4d", "#63c97f", "#e8ffe0"], sus: "#ff4b4b", zemin: "#b59f5e" },
+];
+const KALP_TEMASI = { agac: ["#4a1236", "#b8326f", "#ff7ab8", "#fff0f7"], sus: "#ffffff", zemin: "#c77da6" };
+
+/* ============ 2. DURUM: ağacı kontrol eden sayılar ============ */
+let tema = 0;
+let buyume = 0.1, hedefBuyume = 1;     // 0 = fidan, 1 = tam ağaç
+let aci = 0, hiz = 0.5, hedefHiz = 0.5; // dönüş
+let patlama = 0;                        // ışık patlamasının parlaklığı
+let kivilcimlar = [];
+let yumruk = false, dagilma = 0;        // yumruk yapınca ağaç harflere ayrılır
+let kalp = false;                       // iki elle kalp
+let ruzgar = 0;                         // üfleyince 1'e çıkar
+let cizgiler = [];                      // havaya çizilenler
+let yazi = "", ustYazi = "", altYazi = "";
+let eller = [], elVar = false, imlec = null, kameraAcik = false;
+const video = document.getElementById("video");
+
+/* ============ 3. IZGARA: ekranı harflere bölüyoruz ============ */
+const tuval = document.getElementById("sahne");
+const c = tuval.getContext("2d");
+let W, H, dpr, hucreW, hucreH, sutun, satir;
+let kar = [];
+const harfler = new Map();   // çizilmiş harfleri saklar, her karede yeniden çizmeyiz
+const parlamalar = new Map();
+
+function boyutla() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  tuval.width = Math.round(W * dpr / 2) * 2; tuval.height = Math.round(H * dpr / 2) * 2;  // video için çift sayı
+  hucreW = Math.max(6, Math.min(9, W / 130));
+  hucreH = hucreW * 1.55;
+  sutun = Math.ceil(W / hucreW); satir = Math.ceil(H / hucreH);
+  harfler.clear();
+  kar = Array.from({ length: KAR_SAYISI }, () => ({
+    x: Math.random() * sutun, y: Math.random() * satir,
+    v: 1.5 + Math.random() * 4, faz: Math.random() * 6.28,
+  }));
+}
+addEventListener("resize", boyutla);
+boyutla();
+
+function harf(ch, x, y, renk) {
+  const anahtar = ch + renk;
+  let s = harfler.get(anahtar);
+  if (!s) {
+    s = document.createElement("canvas");
+    s.width = Math.ceil(hucreW * 1.3 * dpr); s.height = Math.ceil(hucreH * 1.2 * dpr);
+    const k = s.getContext("2d");
+    k.font = `700 ${hucreH * 0.95 * dpr}px ui-monospace, Menlo, Consolas, monospace`;
+    k.textAlign = "center"; k.textBaseline = "middle";
+    k.fillStyle = renk;
+    k.fillText(ch, s.width / 2, s.height / 2);
+    harfler.set(anahtar, s);
+  }
+  c.drawImage(s, Math.round(x) * hucreW, Math.round(y) * hucreH, s.width / dpr, s.height / dpr);
+}
+
+function parlama(x, y, r, renk, guc) {
+  let s = parlamalar.get(renk);
+  if (!s) {
+    s = document.createElement("canvas"); s.width = s.height = 64;
+    const k = s.getContext("2d");
+    const g = k.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, renk); g.addColorStop(0.3, renk + "55"); g.addColorStop(1, renk + "00");
+    k.fillStyle = g; k.fillRect(0, 0, 64, 64);
+    parlamalar.set(renk, s);
+  }
+  c.globalAlpha = guc;
+  c.drawImage(s, (x + .5) * hucreW - r, (y + .5) * hucreH - r, r * 2, r * 2);
+  c.globalAlpha = 1;
+}
+
+/* ============ 4. YARDIMCILAR ============ */
+const sinirla = (v, a, b) => Math.max(a, Math.min(b, v));
+const rastgele = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+
+// Dört renkten 14 tonluk geçiş üretir
+const tonlar = [...TEMALAR, KALP_TEMASI].map(t => Array.from({ length: 14 }, (_, i) => {
+  const p = i / 13 * (t.agac.length - 1), k = Math.min(Math.floor(p), t.agac.length - 2), f = p - k;
+  const oku = h => [1, 3, 5].map(n => parseInt(h.slice(n, n + 2), 16));
+  const a = oku(t.agac[k]), b = oku(t.agac[k + 1]);
+  return `rgb(${a.map((v, n) => Math.round(v + (b[n] - v) * f)).join()})`;
+}));
+const DOKU = "::=+xo*%&8#@@@";   // karanlıktan aydınlığa karakterler
+
+// h yüksekliğinde (0 = alt, 1 = tepe) ağaç ne kadar geniş?
+function genislik(h) {
+  const s = sinirla(h, 0, .9999) * KAT_SAYISI, i = Math.floor(s), f = s - i;
+  const alt = 1 - i / KAT_SAYISI, ust = (1 - (i + 1) / KAT_SAYISI) * 0.78;
+  return alt + (ust - alt) * f;
+}
+
+const TAU = Math.PI * 2;
+const suslar = Array.from({ length: 26 }, (_, i) => ({
+  h: (Math.floor(i / 5.2) + 0.08) / KAT_SAYISI, a: i * 2.4,
+}));
+
+const RAKAM = {
+  0: "01110100011000110001100011000101110", 1: "00100011000010000100001000010001110",
+  2: "01110100010000100010001000100011111", 3: "11110000010000101110000010000111110",
+  4: "00010001100101010010111110001000010", 5: "11111100001111000001000011000101110",
+  6: "01110100001000011110100011000101110", 7: "11111000010001000100010000100001000",
+  8: "01110100011000101110100011000101110", 9: "01110100011000101111000010000101110",
+};
+
+/* ============ 5. ÇİZİM ============ */
+function olcu() {
+  const zemin = Math.round(satir * 0.67);
+  const boyPx = Math.min(H * 0.5, W * 1.15);
+  const oran = 0.35 + 0.65 * buyume;
+  return {
+    zemin, taban: zemin - 4, orta: sutun / 2,
+    boy: boyPx * (0.1 + 0.9 * buyume) / hucreH,
+    en: Math.min(boyPx * 0.4, W * 0.44) * oran / hucreW,
+  };
+}
+
+function ciz(t) {
+  const T = kalp ? KALP_TEMASI : TEMALAR[tema], ton = tonlar[kalp ? TEMALAR.length : tema], o = olcu();
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const gok = c.createLinearGradient(0, 0, 0, H);
+  gok.addColorStop(0, "#120c22"); gok.addColorStop(.72, "#2c2150"); gok.addColorStop(1, "#1a1232");
+  c.fillStyle = gok; c.fillRect(0, 0, W, H);
+
+  // Kar
+  for (const k of kar) harf(k.v > 4 ? "*" : k.v > 2.8 ? "+" : ".", k.x, k.y, k.v > 4 ? "#ffffff" : "#8f86b5");
+
+  // Karlı zemin: ağacın çevresinde genişleyen halkalar (yazının arkası boş kalır)
+  const yaziEn = satir > 45 ? yazi.length * 6 + 2 : 0;
+  for (let y = o.zemin; y < satir; y++) {
+    const dy = (y - o.zemin - 1) * 3.4;
+    for (let x = 0; x < sutun; x++) {
+      if (y > o.zemin + 1 && y < o.zemin + 11 && Math.abs(x - o.orta) < yaziEn) continue;
+      const d = Math.hypot((x - o.orta) * .75, dy);
+      const dalga = Math.sin(d * .32 - t * .5) + rastgele(x >> 2, y) * .9;
+      if (dalga > .95) harf(dalga > 1.45 ? "=" : "-", x, y, T.zemin);
+    }
+  }
+
+  // Yazı
+  if (satir > 45) {
+    const en = yazi.length * 12 - 2, x0 = Math.round(o.orta - en / 2), y0 = o.zemin + 3;
+    [...yazi].forEach((r, n) => {
+      const d = RAKAM[r]; if (!d) return;
+      for (let i = 0; i < 35; i++) if (d[i] === "1") {
+        const x = x0 + n * 12 + (i % 5) * 2, y = y0 + Math.floor(i / 5);
+        const isilti = Math.sin(t * 2.2 - x * .16) > .75;
+        harf("#", x, y, isilti ? "#ffffff" : "#ffd97a");
+        harf("#", x + 1, y, isilti ? "#ffffff" : "#ffd97a");
+      }
+    });
+  }
+
+  // Gövde
+  for (let y = o.taban - 1; y <= o.zemin + 1; y++) {
+    const g = Math.max(1, Math.round(o.en * .1));
+    for (let x = -g; x <= g; x++) harf(rastgele(x, y) > .5 ? "#" : "%", o.orta + x, y, x < 0 ? "#a0705c" : "#633f3c");
+  }
+
+  // Ağaç: her hücre için "bu harf koninin hangi noktasına denk geliyor?" diye soruyoruz
+  const isikli = [];
+  // Yumrukta harfleri savurur, rüzgarda ağacı eğer. Son iki sayı her harfe kendi yolunu verir.
+  const kaydir = (x, y, a, b) => {
+    x += ruzgar * ((o.taban - y) / o.boy) ** 2 * (5 + Math.sin(t * 11) * 1.5);
+    if (dagilma < .01) return [x, y];
+    const yon = rastgele(a, b) * TAU + t * .5, m = dagilma * (5 + rastgele(b, a) * sutun * .42);
+    return [x + Math.cos(yon) * m, y + Math.sin(yon) * m * .6];
+  };
+  const egim = 0.13 * o.en * hucreW / hucreH / o.boy;   // hafif yukarıdan bakış
+  for (let y = Math.floor(o.taban - o.boy); y <= o.taban + egim * o.boy + 1; y++) {
+    const h0 = (o.taban - y) / o.boy;
+    for (let dx = -Math.ceil(o.en * 1.1); dx <= o.en * 1.1; dx++) {
+      const r0 = genislik(h0) * o.en;
+      const u0 = sinirla(dx / Math.max(r0, .5), -1, 1);
+      const h = h0 + Math.sqrt(1 - u0 * u0) * egim * genislik(h0);
+      if (h < 0 || h > 1) continue;
+      const r = Math.max(genislik(h) * o.en, .6), u = dx / r;
+      if (Math.abs(u) > 1.06) continue;
+      const on = Math.sqrt(Math.max(0, 1 - u * u));             // bize ne kadar dönük
+      let yon = (Math.asin(sinirla(u, -1, 1)) + aci) % TAU; if (yon < 0) yon += TAU;
+      const dal = rastgele(Math.floor(yon * 16), Math.floor(h * 44));
+      if (Math.abs(u) > .9 && dal < .45) continue;               // tırtıklı kenar
+
+      // Işık zinciri: ağacı saran sarmal
+      const sarim = yon / TAU + h * ISIK_TURU, kesir = sarim - Math.floor(sarim);
+      if (Math.abs(kesir - .5) / ISIK_TURU * o.boy < .62) {
+        const no = Math.floor(yon / TAU * 26);
+        if (no % 3 !== 0) {
+          const yanik = patlama > .1 || ritim > .5 || Math.sin(t * (3 + ruzgar * 25) + no * 1.7 + Math.floor(sarim)) > -.45;
+          const renk = ISIKLAR[(Math.floor(no / 3) + Math.floor(sarim)) % ISIKLAR.length];
+          const [x, y2] = kaydir(o.orta + dx, y, dx, y);
+          harf(yanik ? "@" : "o", x, y2, yanik ? renk : ton[4]);
+          if (yanik && (dx & 1)) isikli.push([x, y2, renk]);
+          continue;
+        }
+      }
+      const f = h * KAT_SAYISI % 1;
+      let isik = .3 - u * .42 + on * .26 - f * f * .3 + (dal - .5) * .34;
+      if (f < .16) isik += .22;                                  // dal uçlarında kar
+      const s = Math.round(sinirla(isik, 0, 1) * 13);
+      harf(DOKU[s], ...kaydir(o.orta + dx, y, dx, y), ton[s]);
+    }
+  }
+
+  c.globalCompositeOperation = "lighter";
+  for (const [x, y, renk] of isikli) parlama(x, y, hucreW * (2.6 + patlama * 3 + ritim * 2.5), renk, .3 + Math.max(patlama, ritim) * .3);
+  c.globalCompositeOperation = "source-over";
+
+  // Süs topları
+  if (buyume > .3) for (const [i, s] of suslar.entries()) {
+    const a = s.a - aci; if (Math.cos(a) < .1) continue;
+    const r = genislik(s.h) * o.en * .93;
+    const [x, y] = kaydir(o.orta + Math.sin(a) * r,
+      o.taban - (s.h - Math.cos(a) * egim * genislik(s.h)) * o.boy, i + 200, 7);
+    harf("(", x, y, T.sus); harf("@", x + 1, y, "#ffe3ea"); harf(")", x + 2, y, T.sus);
+  }
+
+  // Yıldız
+  const ty = Math.round(o.taban - o.boy) - 1, tx = Math.round(o.orta + ruzgar * 6);
+  const kol = Math.round((2 + buyume * 5) * (1 + Math.sin(t * 2.4) * .14 + Math.max(patlama, ritim * .4) * .8));
+  for (let i = 1; i <= kol; i++) {
+    const renk = i < kol * .5 ? "#ffe9a8" : "#c99a45";
+    harf("-", tx - i, ty, renk); harf("-", tx + i, ty, renk);
+    if (i <= kol * .6) { harf("|", tx, ty - i, renk); harf("|", tx, ty + i, renk); }
+    if (i <= kol * .3) {
+      harf("\\", tx - i, ty - i, renk); harf("/", tx + i, ty - i, renk);
+      harf("/", tx - i, ty + i, renk); harf("\\", tx + i, ty + i, renk);
+    }
+  }
+  harf("@", tx, ty, "#ffffff");
+  c.globalCompositeOperation = "lighter";
+  parlama(tx, ty, hucreW * (7 + buyume * 9 + patlama * 10), "#ffd97a", .55);
+  for (const k of kivilcimlar) parlama(k.x, k.y, hucreW * 2.4, k.renk, Math.min(1, k.omur) * .6);
+  c.globalCompositeOperation = "source-over";
+  for (const k of kivilcimlar) harf(k.ch || (k.omur > .6 ? "*" : "+"), k.x, k.y, k.renk);
+
+  // Hediyeler
+  for (const p of paketler) {
+    const x = Math.round(o.orta + p.yer) - 3, y = o.zemin - 2;
+    const sekil = p.acik ? ["", "\\     /", "|     |", "|_____|"] : [" .\\|/. ", "+--#--+", "|::#::|", "+--#--+"];
+    sekil.forEach((s, i) => [...s].forEach((ch, n) => {
+      if (ch !== " ") harf(ch, x + n, y + i, n === 3 && !p.acik || i === 0 ? "#fff2c4" : p.renk);
+    }));
+  }
+
+  // Havaya çizilenler
+  c.globalCompositeOperation = "lighter";
+  for (const s of cizgiler) for (let i = 0; i < s.length; i += 3) parlama(s[i][0], s[i][1], hucreW * 3, "#ffd97a", .35);
+  c.globalCompositeOperation = "source-over";
+  for (const s of cizgiler) for (const [x, y] of s) harf("*", x, y, "#fff2c4");
+  if (imlec && elVar) harf("+", imlec[0], imlec[1], "#ffffff");
+
+  yazilariCiz();
+  if (kameraAcik) kamerayiCiz();
+}
+
+function yazilariCiz() {
+  const font = p => `700 ${p}px ui-monospace, Menlo, Consolas, monospace`;
+  const pay = 16, alan = W < 700 ? W - (kameraAcik ? 158 : 32) : W * .34;   // kamerayla çakışmasın
+  c.textAlign = "left"; c.textBaseline = "top";
+  let y = pay;
+  if (ustYazi) {
+    // Uzun isimler iki satıra bölünür
+    const satirlar = kisi ? ["MUTLU YILLAR", kisi] : [ustYazi];
+    const p = Math.min(30, alan / Math.max(...satirlar.map(s => s.length)) / .62);
+    c.font = font(p); c.fillStyle = "#ffd97a";
+    for (const s of satirlar) { c.fillText(s, pay, y); y += p * 1.2; }
+  }
+  if (altYazi) { c.font = font(Math.min(17, alan / altYazi.length / .62)); c.fillStyle = "#e6daf8"; c.fillText(altYazi, pay, y + 2); }
+
+  if (mesaj && performance.now() < mesaj.bitis) {
+    const p = Math.min(30, (W - 72) / mesaj.yazi.length / .62), o = olcu();
+    c.font = font(p); c.textAlign = "center"; c.textBaseline = "middle";
+    const w = c.measureText(mesaj.yazi).width + 36, y = o.zemin * hucreH * .62;
+    c.fillStyle = "#1b1331ee"; c.strokeStyle = "#ffd97a"; c.lineWidth = 1.5;
+    c.fillRect(W / 2 - w / 2, y - p, w, p * 2); c.strokeRect(W / 2 - w / 2, y - p, w, p * 2);
+    c.fillStyle = "#fff2c4"; c.fillText(mesaj.yazi, W / 2, y);
+  }
+}
+
+// 21 eklem noktasının hangileri birbirine bağlı?
+const KEMIK = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function kamerayiCiz() {
+  if (!video.videoWidth) return;
+  const w = sinirla(W * .2, 110, 220), h = w * video.videoHeight / video.videoWidth;
+  c.save();
+  c.translate(W - 16, 16); c.scale(-1, 1);          // ayna gibi görünsün
+  c.beginPath(); c.rect(0, 0, w, h); c.clip();
+  c.drawImage(video, 0, 0, w, h);
+  c.strokeStyle = "#ffd97a"; c.fillStyle = "#ffffff"; c.lineWidth = 1.5;
+  for (const el of eller) {
+    c.beginPath();
+    for (const [a, b] of KEMIK) { c.moveTo(el[a].x * w, el[a].y * h); c.lineTo(el[b].x * w, el[b].y * h); }
+    c.stroke();
+    for (const n of el) { c.beginPath(); c.arc(n.x * w, n.y * h, 2.2, 0, TAU); c.fill(); }
+  }
+  c.restore();
+  c.strokeStyle = "#c9a6ff"; c.lineWidth = 1; c.strokeRect(W - 16 - w, 16, w, h);
+}
+
+/* ============ 6. OLAYLAR: patlama, havai fişek, kalp, hediye ============ */
+function kivilcimEkle(k) { kivilcimlar.push({ yer: 16, ...k }); if (kivilcimlar.length > 800) kivilcimlar.shift(); }
+
+function patlat() {
+  const o = olcu();
+  patlama = 1;
+  for (let i = 0; i < 110; i++) {
+    const h = Math.random(), a = Math.random() * TAU, g = 8 + Math.random() * 22;
+    kivilcimEkle({
+      x: o.orta + Math.sin(a) * genislik(h) * o.en, y: o.taban - h * o.boy,
+      vx: Math.sin(a) * g * 1.5, vy: -g * (.2 + Math.random() * .6),
+      omur: .8 + Math.random() * .9, renk: ISIKLAR[i % ISIKLAR.length],
+    });
+  }
+}
+
+function havaiFisek() {
+  const x = sutun * (.1 + Math.random() * .8), y = satir * (.08 + Math.random() * .35);
+  const renk = ISIKLAR[Math.floor(Math.random() * ISIKLAR.length)];
+  for (let i = 0; i < 60; i++) {
+    const a = i / 60 * TAU, g = 9 + Math.random() * 13;
+    kivilcimEkle({ x, y, vx: Math.cos(a) * g * 1.5, vy: Math.sin(a) * g, omur: 1 + Math.random() * .7, renk, yer: 7 });
+  }
+}
+
+function kalpUcur() {
+  const o = olcu();
+  kivilcimEkle({
+    x: o.orta + (Math.random() - .5) * o.en * 2.2, y: o.taban - Math.random() * o.boy * .7,
+    vx: (Math.random() - .5) * 5, vy: -6 - Math.random() * 7, omur: 1.6, renk: "#ff7ab8", yer: 0, ch: "♥\uFE0E",
+  });
+}
+
+const paketler = HEDIYELER.slice(0, 4).map((mesaj, i) => ({ mesaj, yer: [-18, -9, 9, 18][i], renk: ISIKLAR[i], acik: false }));
+let mesaj = null;   // ekranda görünen hediye mesajı
+
+// Çimdik ya da tıklama: hediyenin üstündeyse aç, değilse ışıkları patlat
+function dokun(x, y) {
+  const o = olcu();
+  const p = paketler.find(p => !p.acik && Math.abs(x - o.orta - p.yer) < 5.5 && Math.abs(y - o.zemin + .5) < 4);
+  if (!p) return patlat();
+  p.acik = true;
+  mesaj = { yazi: p.mesaj, bitis: performance.now() + 4500 };
+  for (let i = 0; i < 45; i++) kivilcimEkle({
+    x: o.orta + p.yer, y: o.zemin - 2, vx: (Math.random() - .5) * 30, vy: -8 - Math.random() * 18,
+    omur: .8 + Math.random() * .8, renk: ISIKLAR[i % ISIKLAR.length],
+  });
+  if (paketler.every(p => p.acik)) setTimeout(() => paketler.forEach(p => p.acik = false), 7000);
+}
+
+/* ============ 7. GERİ SAYIM ============ */
+let kayma = 0;            // "Geri sayımı dene" saati ileri alır, gerçek saat değişmez
+let sonYil = null, kutlamaBitis = 0, sonFisek = 0;
+
+function takvim(simdi) {
+  const d = new Date(Date.now() + kayma), yil = d.getFullYear();
+  const kalan = new Date(yil + 1, 0, 1) - d;
+  if (sonYil !== null && yil === sonYil + 1) { kutlamaBitis = simdi + 30000; patlat(); }
+  sonYil = yil;
+  const kutlama = simdi < kutlamaBitis;
+  if (kutlama && simdi - sonFisek > 420) { sonFisek = simdi; havaiFisek(); }
+  if (!kutlama && kayma && kutlamaBitis) { kayma = 0; kutlamaBitis = 0; sonYil = null; }
+
+  yazi = kalan <= 10000 ? String(Math.ceil(kalan / 1000)) : String(yil);
+  const iki = n => String(Math.floor(n)).padStart(2, "0"), sn = Math.ceil(kalan / 1000);
+  const gun = Math.floor(sn / 86400);
+  altYazi = gun > 30 || kutlama ? "" :
+    `${yil + 1}'ye ${gun ? gun + " gün " : ""}${iki(sn / 3600 % 24)}:${iki(sn / 60 % 60)}:${iki(sn % 60)}`;
+  ustYazi = kisi ? `MUTLU YILLAR ${kisi}` : kutlama ? "MUTLU YILLAR" : "";
+}
+
+/* ============ 8. KİŞİYE ÖZEL LİNK: adres.html#isim=Elif ============ */
+let kisi = "";
+function kisiOku() {
+  const ham = new URLSearchParams(location.hash.slice(1)).get("isim") || "";
+  kisi = ham.trim().slice(0, 20).toLocaleUpperCase("tr");
+}
+addEventListener("hashchange", kisiOku); kisiOku();
+
+/* ============ 9. SES: müzik ritmi ve üfleme ============ */
+let sesler = null, calan = null, muzikOlcer = null, mikOlcer = null, mikAkis = null, kayitSes = null;
+let ritim = 0, basOrt = 0, ufleSure = 0;
+function sesAc() {
+  sesler ??= new (window.AudioContext || window.webkitAudioContext)();
+  sesler.resume();
+  return sesler;
+}
+function olcerKur(kaynak) {
+  const a = sesler.createAnalyser(); a.fftSize = 1024; a.smoothingTimeConstant = .4;
+  a.veri = new Uint8Array(a.frequencyBinCount); kaynak.connect(a); return a;
+}
+// İki frekans arasındaki ortalama ses gücü (0-1)
+function bant(a, alt, ust) {
+  const adim = sesler.sampleRate / a.fftSize, i0 = Math.max(1, Math.round(alt / adim)), i1 = Math.round(ust / adim);
+  let t = 0; for (let i = i0; i <= i1; i++) t += a.veri[i];
+  return t / (i1 - i0 + 1) / 255;
+}
+function sesOku(dt) {
+  ritim *= Math.exp(-dt * 6);
+  if (muzikOlcer && !calan.paused) {
+    muzikOlcer.getByteFrequencyData(muzikOlcer.veri);
+    const bas = bant(muzikOlcer, 40, 150);
+    if (bas > .25 && bas > basOrt * 1.12) ritim = 1;   // bas birden yükseldiyse vuruş var
+    basOrt += (bas - basOrt) * Math.min(1, dt * 4);
+  }
+  let hedef = 0;
+  if (mikOlcer) {
+    mikOlcer.getByteFrequencyData(mikOlcer.veri);
+    // Üfleme: kalın seslerde güçlü ve kesintisiz bir uğultu. Müzik çalarken eşik yükselir.
+    const kalin = bant(mikOlcer, 50, 400), esik = calan && !calan.paused ? .85 : .68;
+    ufleSure = kalin > esik ? ufleSure + dt : 0;
+    if (ufleSure > .15) hedef = 1;
+  }
+  ruzgar += (hedef - ruzgar) * (1 - Math.exp(-dt * (hedef ? 6 : 1.2)));
+}
+
+/* ============ 10. ANA DÖNGÜ ============ */
+let once = performance.now();
+function dongu(simdi) {
+  const dt = Math.min(Math.max(simdi - once, 0) / 1000, .05); once = simdi;
+  elOku(simdi); sesOku(dt); takvim(simdi);
+  const yaklas = (a, b, h) => a + (b - a) * (1 - Math.exp(-dt * h));
+  // Hedefe yavaşça yaklaş: titreyen el bile yumuşak görünür
+  buyume = yaklas(buyume, hedefBuyume, 4);
+  hiz = yaklas(hiz, hedefHiz, 5);
+  dagilma = yaklas(dagilma, yumruk ? 1 : 0, yumruk ? 3 : 4);
+  aci = (aci + (hiz + ruzgar * 3) * dt) % TAU;
+  patlama *= Math.exp(-dt * 2.2);
+  if (kalp && Math.random() < dt * 22) kalpUcur();
+  for (const k of kar) {
+    k.y += k.v * dt; k.x += Math.sin(simdi / 1400 + k.faz) * dt * 1.2 + ruzgar * k.v * 22 * dt;
+    if (k.y > satir) { k.y = -1; k.x = Math.random() * sutun; }
+    if (k.x > sutun) k.x -= sutun + 1;
+  }
+  for (const k of kivilcimlar) { k.x += (k.vx + ruzgar * 25) * dt; k.y += k.vy * dt; k.vy += k.yer * dt; k.omur -= dt; }
+  kivilcimlar = kivilcimlar.filter(k => k.omur > 0);
+  ciz(simdi / 1000);
+  requestAnimationFrame(dongu);
+}
+
+// x ve y: 0 ile 1 arası konum. El de fare de aynı fonksiyonu kullanır.
+function kontrol(x, y) {
+  hedefBuyume = sinirla((.8 - y) / .55, 0, 1);
+  const s = x - .5;
+  hedefHiz = Math.abs(s) < .08 ? 0 : s * 7;
+}
+
+/* ============ 11. HAVAYA ÇİZİM ============ */
+let cizimSuruyor = false;
+function cizimEkle(x, y) {   // ızgara konumu
+  const son = cizgiler.at(-1);
+  if (!cizimSuruyor || !son) { cizgiler.push([[x, y]]); cizimSuruyor = true; return; }
+  const p = son.at(-1), n = Math.ceil(Math.hypot(x - p[0], (y - p[1]) * 1.55));
+  for (let i = 1; i <= n; i++) son.push([p[0] + (x - p[0]) * i / n, p[1] + (y - p[1]) * i / n]);
+  while (cizgiler.reduce((t, s) => t + s.length, 0) > 900) { cizgiler[0].splice(0, 40); if (!cizgiler[0].length) cizgiler.shift(); }
+}
+
+// Fare: basılı tutup sürükle = çiz, tıkla = patlat. Telefonda sürüklemek ağacı oynatır.
+let basim = null;
+tuval.addEventListener("pointerdown", e => { basim = { x: e.clientX, y: e.clientY, cizdi: false }; });
+tuval.addEventListener("pointermove", e => {
+  if (basim && e.pointerType === "mouse") {
+    if (basim.cizdi || Math.hypot(e.clientX - basim.x, e.clientY - basim.y) > 8) {
+      basim.cizdi = true; cizimEkle(e.clientX / hucreW, e.clientY / hucreH);
+    }
+  } else if (!elVar) {
+    if (basim && Math.hypot(e.clientX - basim.x, e.clientY - basim.y) > 8) basim.cizdi = true;
+    kontrol(e.clientX / W, e.clientY / H);
+  }
+});
+addEventListener("pointerup", e => {
+  if (basim && !basim.cizdi) dokun(e.clientX / hucreW, e.clientY / hucreH);
+  if (basim) cizimSuruyor = false;
+  basim = null;
+});
+addEventListener("pointercancel", () => { basim = null; cizimSuruyor = false; });
+
+/* ============ 12. EL TAKİBİ (MediaPipe) ============ */
+const SURUM = "0.10.21";
+const PAKET = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${SURUM}`;
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const $ = id => document.getElementById(id);
+const durum = $("durum"), ac = $("ac");
+let bulucu = null, sonKare = -1, cimdik = false, elKaybi = 0;
+
+let durumSayac;
+function durumYaz(yazi, kalici) {
+  clearTimeout(durumSayac); durum.textContent = yazi;
+  if (!kalici) durumSayac = setTimeout(() => durum.textContent = "", 7000);
+}
+
+async function kamerayiAc() {
+  ac.disabled = true;
+  let akis;
+  try {
+    durumYaz("Kamera izni bekleniyor…", true);
+    if (!navigator.mediaDevices) throw new Error("yok");
+    akis = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640, height: 480 }, audio: false });
+    video.srcObject = akis;
+    await video.play();
+    kameraAcik = true;
+  } catch {
+    akis?.getTracks().forEach(p => p.stop());
+    durumYaz("Kamera açılamadı. Kamera iznini kontrol et ya da sayfayı Chrome veya Safari'de aç.", true);
+    ac.disabled = false; return;
+  }
+  try {
+    durumYaz("El takibi yükleniyor…", true);
+    const { FilesetResolver, HandLandmarker } = await import(`${PAKET}/vision_bundle.mjs`);
+    const dosyalar = await FilesetResolver.forVisionTasks(`${PAKET}/wasm`);
+    const kur = delegate => HandLandmarker.createFromOptions(dosyalar, {
+      baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 2,
+    });
+    bulucu = await kur("GPU").catch(() => kur("CPU"));
+    ac.hidden = true;
+    durumYaz("Hazır! Elini göster. Bütün hareketler menüde yazıyor.");
+  } catch (hata) {
+    console.error(hata);
+    akis.getTracks().forEach(p => p.stop());
+    kameraAcik = false;
+    durumYaz("El takibi yüklenemedi. İnternetini kontrol edip tekrar dene.", true);
+    ac.disabled = false;
+  }
+}
+
+function elOku(simdi) {
+  if (!bulucu || video.readyState < 2 || video.currentTime === sonKare) return;
+  sonKare = video.currentTime;
+  eller = bulucu.detectForVideo(video, simdi).landmarks;
+  if (!eller.length) {
+    // Bir iki kare kaybolursa hareketi bozma
+    if (elVar && ++elKaybi > 6) { elVar = yumruk = kalp = cimdik = cizimSuruyor = false; imlec = null; hedefHiz = .5; }
+    return;
+  }
+  elVar = true; elKaybi = 0;
+
+  const oran = video.videoWidth / video.videoHeight;
+  const uzak = (a, i, b, j) => Math.hypot((a[i].x - b[j].x) * oran, a[i].y - b[j].y);
+  const boy = e => uzak(e, 0, e, 9) || .01;       // el boyu: kameraya uzaklık fark etmesin diye buna bölüyoruz
+  const kapali = (e, uc) => uzak(e, uc, e, 0) < uzak(e, uc - 2, e, 0);   // parmak ucu bileğe eklemden yakınsa kapalı
+
+  // Kalp: iki elin işaret uçları ve başparmak uçları birbirine değiyor
+  if (eller.length === 2) {
+    const [a, b] = eller, s = (boy(a) + boy(b)) / 2;
+    const isaret = uzak(a, 8, b, 8) / s, bas = uzak(a, 4, b, 4) / s;
+    const esik = kalp ? .75 : .5;
+    kalp = isaret < esik && bas < esik && (a[4].y + b[4].y - a[8].y - b[8].y) / 2 > s * .15;
+  } else kalp = false;
+
+  // İki el varsa yukarıdaki el kontrol eder
+  const el = eller.reduce((a, b) => (b[9].y < a[9].y ? b : a));
+  const ekran = n => [sinirla((1 - n.x - .12) / .76, 0, 1) * sutun, sinirla((n.y - .1) / .75, 0, 1) * satir];
+  imlec = ekran(el[8]);
+  if (kalp) { yumruk = cizimSuruyor = false; cimdik = true; return; }
+
+  const digerleri = kapali(el, 12) && kapali(el, 16) && kapali(el, 20);
+  yumruk = digerleri && kapali(el, 8);
+  if (digerleri && !yumruk && uzak(el, 4, el, 8) > boy(el) * .4) { cizimEkle(...imlec); cimdik = true; return; }
+  cizimSuruyor = false;
+  kontrol(1 - el[9].x, el[9].y);
+
+  const ara = uzak(el, 4, el, 8) / boy(el);
+  if (yumruk) cimdik = true;                       // yumruktan çıkarken yanlışlıkla patlamasın
+  else if (!cimdik && ara < .24) { cimdik = true; dokun(...imlec); }
+  else if (ara > .42) cimdik = false;
+}
+
+/* ============ 13. MENÜ ============ */
+ac.addEventListener("click", kamerayiAc);
+$("menuAc").addEventListener("click", () => {
+  const acik = $("menu").hidden; $("menu").hidden = !acik;
+  $("menuAc").textContent = acik ? "Kapat" : "Menü"; $("menuAc").setAttribute("aria-expanded", acik);
+});
+const menuKapat = () => { if (!$("menu").hidden) $("menuAc").click(); };
+$("renk").addEventListener("click", () => { tema = (tema + 1) % TEMALAR.length; });
+$("sil").addEventListener("click", () => { cizgiler = []; cizimSuruyor = false; });
+$("dene").addEventListener("click", () => {
+  const d = new Date(); kutlamaBitis = 0; sonYil = null;
+  kayma = new Date(d.getFullYear() + 1, 0, 1) - d - 11000; menuKapat();
+});
+
+// Müzik: cihazdan bir dosya seçilir, hiçbir yere yüklenmez
+$("muzik").addEventListener("click", () => {
+  if (calan && !calan.paused) { calan.pause(); $("muzik").textContent = "Müzik seç"; } else $("dosya").click();
+});
+$("dosya").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  sesAc();
+  if (!calan) {
+    calan = new Audio(); calan.loop = true;
+    const k = sesler.createMediaElementSource(calan);
+    muzikOlcer = olcerKur(k); k.connect(sesler.destination);
+    kayitSes = sesler.createMediaStreamDestination(); k.connect(kayitSes);
+  }
+  if (calan.src) URL.revokeObjectURL(calan.src);
+  calan.src = URL.createObjectURL(f);
+  try { await calan.play(); $("muzik").textContent = "Müziği durdur"; menuKapat(); }
+  catch { durumYaz("Bu müzik dosyası çalınamadı. MP3 dosyası dene."); }
+});
+
+$("ufle").addEventListener("click", async () => {
+  const d = $("ufle");
+  if (mikAkis) {
+    mikAkis.getTracks().forEach(p => p.stop()); mikAkis = mikOlcer = null;
+    d.textContent = "Üflemeyi aç"; d.setAttribute("aria-pressed", false); return;
+  }
+  sesAc();
+  try {
+    // Gürültü engelleme üfleme sesini siler, o yüzden kapalı
+    mikAkis = await navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: false, autoGainControl: false, echoCancellation: false } });
+    mikOlcer = olcerKur(sesler.createMediaStreamSource(mikAkis));
+    d.textContent = "Üflemeyi kapat"; d.setAttribute("aria-pressed", true);
+    menuKapat(); durumYaz("Mikrofona üfle, fırtına çıksın.");
+  } catch { durumYaz("Mikrofon açılamadı. Mikrofon iznini kontrol et."); }
+});
+
+let kaydedici = null;
+$("kayit").addEventListener("click", () => {
+  const d = $("kayit");
+  if (kaydedici) { kaydedici.stop(); return; }
+  if (!window.MediaRecorder || !tuval.captureStream) { durumYaz("Bu tarayıcı video kaydedemiyor. Ekran kaydı kullanabilirsin."); return; }
+  const tur = ["video/mp4;codecs=avc1.640033,mp4a.40.2", "video/mp4", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
+  const akis = tuval.captureStream(30);
+  if (kayitSes) kayitSes.stream.getAudioTracks().forEach(p => akis.addTrack(p));
+  const parca = [];
+  try {
+    kaydedici = new MediaRecorder(akis, { mimeType: tur, videoBitsPerSecond: 9e6 });
+    kaydedici.start(1000);
+  } catch { kaydedici = null; durumYaz("Kayıt başlatılamadı. Ekran kaydı kullanabilirsin."); return; }
+  kaydedici.ondataavailable = e => parca.push(e.data);
+  kaydedici.onstop = () => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(parca, { type: tur }));
+    a.download = "agac." + (tur.includes("mp4") ? "mp4" : "webm"); a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    akis.getVideoTracks().forEach(p => p.stop());
+    kaydedici = null; d.textContent = "Video kaydet"; d.setAttribute("aria-pressed", false);
+    durumYaz("Video indirildi.");
+  };
+  d.textContent = "Kaydı bitir"; d.setAttribute("aria-pressed", true);
+  menuKapat(); durumYaz("Kayıt başladı. Bitirmek için menüyü aç, düğmeler videoda görünmez.");
+});
+
+$("kopyala").addEventListener("click", async () => {
+  const isim = $("isim").value.trim();
+  if (!isim) { $("isim").focus(); durumYaz("Önce bir isim yaz."); return; }
+  const adres = location.href.split("#")[0] + "#isim=" + encodeURIComponent(isim);
+  if (!location.protocol.startsWith("http")) { location.hash = "isim=" + encodeURIComponent(isim); durumYaz("Üstte önizlemesi çıktı. Link, sayfayı GitHub Pages'te yayınlayınca çalışır."); return; }
+  try { await navigator.clipboard.writeText(adres); durumYaz("Link kopyalandı."); }
+  catch { prompt("Linki buradan kopyala:", adres); }
+});
+
+addEventListener("keydown", e => {
+  if (e.target.tagName !== "INPUT" && e.key.toLowerCase() === "h") document.body.classList.toggle("gizli");
+});
+
+requestAnimationFrame(dongu);
+</script>
+</body>
+</html>
